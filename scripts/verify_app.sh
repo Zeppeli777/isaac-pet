@@ -15,6 +15,17 @@ APP="${1:-$ROOT/dist/Isaac Pet.app}"
 /usr/bin/plutil -extract NSRemindersFullAccessUsageDescription raw -o - "$APP/Contents/Info.plist" | grep -F '不会修改或删除系统提醒事项'
 /usr/bin/plutil -extract NSRemindersUsageDescription raw -o - "$APP/Contents/Info.plist" | grep -F '不会修改或删除系统提醒事项'
 /usr/bin/codesign --verify --deep --strict "$APP"
+if [ "${ISAAC_EXPECT_UNIVERSAL:-0}" = "1" ]; then
+  ARCHS=$(/usr/bin/lipo -archs "$APP/Contents/MacOS/IsaacPet")
+  case " $ARCHS " in
+    *" arm64 "*) ;;
+    *) echo "Expected arm64 slice in universal binary, got: $ARCHS" >&2; exit 1 ;;
+  esac
+  case " $ARCHS " in
+    *" x86_64 "*) ;;
+    *) echo "Expected x86_64 slice in universal binary, got: $ARCHS" >&2; exit 1 ;;
+  esac
+fi
 WIDTH=$(/usr/bin/sips -g pixelWidth "$APP/Contents/Resources/spritesheet.webp" | awk '/pixelWidth/ {print $2}')
 HEIGHT=$(/usr/bin/sips -g pixelHeight "$APP/Contents/Resources/spritesheet.webp" | awk '/pixelHeight/ {print $2}')
 [ "$WIDTH" = "1536" ] && [ "$HEIGHT" = "2288" ] || { echo "Unexpected atlas size: ${WIDTH}x${HEIGHT}" >&2; exit 1; }
@@ -44,6 +55,20 @@ if [ -d "$APP/Contents/Resources/Agents" ]; then
       exit 1
     }
   done < <(find "$APP/Contents/Resources/Agents" -type f -name '*-spritesheet.webp' -print)
+  for helper_spec in "*-shooting-atlas.webp 768 208" "*-walking-vertical-atlas.webp 1536 416" "*-raising-atlas.webp 1536 208"; do
+    set -- $helper_spec
+    PATTERN=$1
+    EXPECTED_W=$2
+    EXPECTED_H=$3
+    while IFS= read -r helper_atlas; do
+      HELPER_WIDTH=$(/usr/bin/sips -g pixelWidth "$helper_atlas" | awk '/pixelWidth/ {print $2}')
+      HELPER_HEIGHT=$(/usr/bin/sips -g pixelHeight "$helper_atlas" | awk '/pixelHeight/ {print $2}')
+      [ "$HELPER_WIDTH" = "$EXPECTED_W" ] && [ "$HELPER_HEIGHT" = "$EXPECTED_H" ] || {
+        echo "Unexpected helper atlas size for $helper_atlas: ${HELPER_WIDTH}x${HELPER_HEIGHT}" >&2
+        exit 1
+      }
+    done < <(find "$APP/Contents/Resources/Agents" -type f -name "$PATTERN" -print)
+  done
 fi
 if [ -f "$APP/Contents/Resources/Agents/magdalene-portrait.png" ]; then
   PORTRAIT_WIDTH=$(/usr/bin/sips -g pixelWidth "$APP/Contents/Resources/Agents/magdalene-portrait.png" | awk '/pixelWidth/ {print $2}')
@@ -53,17 +78,6 @@ if [ -f "$APP/Contents/Resources/Agents/magdalene-portrait.png" ]; then
     exit 1
   }
 fi
-for helper in "magdalene-shooting-atlas 768 208" "magdalene-walking-vertical-atlas 1536 416" "magdalene-raising-atlas 1536 208"; do
-  set -- $helper
-  HELPER="$APP/Contents/Resources/Agents/$1.webp"
-  [ -f "$HELPER" ] || continue
-  HELPER_WIDTH=$(/usr/bin/sips -g pixelWidth "$HELPER" | awk '/pixelWidth/ {print $2}')
-  HELPER_HEIGHT=$(/usr/bin/sips -g pixelHeight "$HELPER" | awk '/pixelHeight/ {print $2}')
-  [ "$HELPER_WIDTH" = "$2" ] && [ "$HELPER_HEIGHT" = "$3" ] || {
-    echo "Unexpected $1 size: ${HELPER_WIDTH}x${HELPER_HEIGHT}" >&2
-    exit 1
-  }
-done
 CARD_COUNT=$(find "$APP/Contents/Resources/Cards" -type f -name '*.png' 2>/dev/null | wc -l | tr -d ' ')
 [ "$CARD_COUNT" = "45" ] || { echo "Unexpected card icon count: ${CARD_COUNT} (expected 45 = 44 faces + back)" >&2; exit 1; }
 CARD_WIDTH=$(/usr/bin/sips -g pixelWidth "$APP/Contents/Resources/Cards/Tarot00.png" | awk '/pixelWidth/ {print $2}')
@@ -87,5 +101,5 @@ echo "atlas: ${WIDTH}x${HEIGHT} RGBA"
 echo "shooting atlas: ${SHOOT_WIDTH}x${SHOOT_HEIGHT} Isaac source frames"
 echo "vertical walking atlas: ${VERTICAL_WALK_WIDTH}x${VERTICAL_WALK_HEIGHT} Isaac source frames"
 echo "tear: ${TEAR_WIDTH}x${TEAR_HEIGHT} Isaac palette; drop: ${DROP_WIDTH}x${DROP_HEIGHT}"
-swift run IsaacPetCoreChecks
+swift run -c "${ISAAC_CHECKS_CONFIG:-debug}" IsaacPetCoreChecks
 echo "Verified: $APP"
