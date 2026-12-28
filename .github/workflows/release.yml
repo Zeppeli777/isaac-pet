@@ -1,0 +1,185 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build-macos:
+    name: Build macOS Universal
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Pillow (asset pipeline)
+        run: python3 -m pip install --upgrade pillow
+
+      - name: Build universal app (regenerate + validate assets)
+        env:
+          ISAAC_REGENERATE_ASSETS: '1'
+          ISAAC_UNIVERSAL: '1'
+          ISAAC_APP_VERSION: ${{ github.ref_name }}
+        run: ./scripts/build_app.sh
+
+      - name: Core self-checks
+        run: swift run -c release IsaacPetCoreChecks
+
+      - name: Verify universal bundle
+        env:
+          ISAAC_CHECKS_CONFIG: release
+          ISAAC_EXPECT_UNIVERSAL: '1'
+        run: ./scripts/verify_app.sh
+
+      - name: Package macOS release archive
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          ARCHIVE="IsaacPet-v${VERSION}-macos-universal.zip"
+          cd dist
+          ditto -c -k --sequesterRsrc --keepParent "Isaac Pet.app" "${ARCHIVE}"
+          shasum -a 256 "${ARCHIVE}" > "${ARCHIVE}.sha256"
+
+      - name: Upload macOS release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: |
+            dist/IsaacPet-v*-macos-universal.zip
+            dist/IsaacPet-v*-macos-universal.zip.sha256
+          retention-days: 7
+
+  build-windows:
+    name: Build Windows x64
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Install Pillow (asset conversion)
+        run: python -m pip install --upgrade pillow
+
+      - name: Convert shared assets (WebP -> PNG + ICO)
+        run: python Windows/scripts/convert_assets.py
+
+      - name: Publish self-contained portable bundle (win-x64)
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}" -replace '^v', ''
+          dotnet publish Windows/IsaacPet.Windows/IsaacPet.Windows.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            -p:Version=$version `
+            -o dist/windows-x64
+          Copy-Item NOTICE.md dist/windows-x64/NOTICE.md
+
+      - name: Run Windows self-check
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path "dist/windows-x64/IsaacPet.exe").Path
+          $outFile = Join-Path $PWD "dist/self-check.out.txt"
+          $errFile = Join-Path $PWD "dist/self-check.err.txt"
+          $proc = Start-Process -FilePath $exe -ArgumentList "--self-check" `
+            -WorkingDirectory (Split-Path $exe) `
+            -Wait -PassThru -NoNewWindow `
+            -RedirectStandardOutput $outFile `
+            -RedirectStandardError $errFile
+          if (Test-Path $outFile) { Get-Content $outFile }
+          if ((Test-Path $errFile) -and (Get-Item $errFile).Length -gt 0) {
+            Write-Host "--- stderr ---"
+            Get-Content $errFile
+          }
+          if ($proc.ExitCode -ne 0) {
+            throw "IsaacPet.exe --self-check failed with exit code $($proc.ExitCode)"
+          }
+
+      - name: Package Windows release archive
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}" -replace '^v', ''
+          $archive = "IsaacPet-v${version}-windows-x64.zip"
+          $archivePath = Join-Path "dist" $archive
+          Compress-Archive -Path dist/windows-x64/* -DestinationPath $archivePath -Force
+          $hash = (Get-FileHash -Path $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $archive" | Set-Content -Path "$archivePath.sha256" -Encoding ascii -NoNewline
+          Add-Content -Path "$archivePath.sha256" -Value "" -Encoding ascii
+
+      - name: Upload Windows release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: |
+            dist/IsaacPet-v*-windows-x64.zip
+            dist/IsaacPet-v*-windows-x64.zip.sha256
+          retention-days: 7
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-macos, build-windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Verify SHA256 checksums
+        working-directory: release-assets
+        run: sha256sum -c *.sha256
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          MAC_ZIP="IsaacPet-v${VERSION}-macos-universal.zip"
+          WIN_ZIP="IsaacPet-v${VERSION}-windows-x64.zip"
+          RELEASE_NOTES=$(cat <<EOF
+          ## 下载
+
+          | 平台 | 资产 | 说明 |
+          | --- | --- | --- |
+          | macOS 13+ (Apple Silicon / Intel) | \`${MAC_ZIP}\` | 原生 Swift 6 通用二进制（ad-hoc 签名，首次打开请右键「打开」或运行 \`xattr -cr "Isaac Pet.app"\`） |
+          | Windows 10 / 11 x64 | \`${WIN_ZIP}\` | .NET 8 + WPF 绿色版，自带运行时，解压运行 \`IsaacPet.exe\` |
+
+          每个压缩包均附带对应的 \`.sha256\` 校验文件。
+          EOF
+          )
+
+          if gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --clobber \
+              release-assets/*
+          else
+            ARGS=(
+              "${GITHUB_REF_NAME}"
+              --repo "${GITHUB_REPOSITORY}"
+              release-assets/*
+              --title "Isaac Pet ${GITHUB_REF_NAME}"
+              --notes "${RELEASE_NOTES}"
+              --generate-notes
+            )
+            if [[ "${GITHUB_REF_NAME}" == *-* ]]; then
+              ARGS+=(--prerelease)
+            fi
+            gh release create "${ARGS[@]}"
+          fi

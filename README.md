@@ -1,5 +1,7 @@
 # Isaac Pet
 
+[![CI](https://github.com/Zeppeli777/isaac-pet/actions/workflows/ci.yml/badge.svg)](https://github.com/Zeppeli777/isaac-pet/actions/workflows/ci.yml)
+
 一个面向桌面平台的非官方 Isaac 桌宠项目，使用项目中提供的《The Binding of Isaac: Rebirth》Isaac 像素素材制作。
 
 当前版本是原生 macOS 应用；仓库使用与平台无关的名称，后续可在同一项目中扩展 Windows 版本。
@@ -171,6 +173,13 @@ scripts/verify_app.sh
 ```
 
 该命令验证应用包结构、签名、图集尺寸、独立性以及动画、方向、状态优先级和屏幕几何逻辑。当前纯命令行工具链不包含 XCTest，因此核心检查使用零依赖的 Swift 可执行测试程序 `IsaacPetCoreChecks`。
+
+## CI 与发布
+
+仓库通过 GitHub Actions 维护双平台流水线：
+
+- **CI**（`.github/workflows/ci.yml`）：每次向 `main` 推送或提交 Pull Request 时，并行在 `macos-26` 与 `windows-latest` 上运行素材生成/转换验证、Release 构建、核心自检（`IsaacPetCoreChecks` / `IsaacPet.exe --self-check`）以及应用包校验，并上传双端试用产物（保留 14 天）。
+- **Release**（`.github/workflows/release.yml`）：推送 `v*` 标签（例如 `git tag v0.2.0 && git push origin v0.2.0`）时，自动构建 macOS 通用二进制（`arm64` + `x86_64`）与 Windows x64 独立绿色版压缩包及 `.sha256` 校验文件，校验通过后自动发布 GitHub Release。
 
 ## 项目结构
 
