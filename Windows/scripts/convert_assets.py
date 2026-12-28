@@ -83,6 +83,10 @@ def build_icon(source: Path, dest: Path) -> None:
 
 
 def main() -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8")
     OUT.mkdir(parents=True, exist_ok=True)
 
     for name, expected in WEBP_ATLASES.items():

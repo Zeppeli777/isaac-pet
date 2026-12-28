@@ -20,9 +20,9 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
 
@@ -49,7 +49,7 @@ jobs:
           ditto -c -k --sequesterRsrc --keepParent "Isaac Pet.app" "IsaacPet-macOS-ci.zip"
 
       - name: Upload macOS artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: IsaacPet-macOS-${{ github.sha }}
           path: dist/IsaacPet-macOS-ci.zip
@@ -59,14 +59,16 @@ jobs:
     name: Windows (.NET 8 WPF)
     runs-on: windows-latest
     timeout-minutes: 25
+    env:
+      PYTHONUTF8: '1'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
 
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '8.0.x'
 
@@ -115,7 +117,7 @@ jobs:
           Compress-Archive -Path dist/windows-x64/* -DestinationPath dist/IsaacPet-windows-x64-ci.zip -Force
 
       - name: Upload Windows artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: IsaacPet-Windows-x64-${{ github.sha }}
           path: dist/IsaacPet-windows-x64-ci.zip
